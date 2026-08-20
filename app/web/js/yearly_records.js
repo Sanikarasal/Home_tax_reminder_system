@@ -101,9 +101,12 @@ function renderPaymentRow(r, isPaid) {
     ? `<span class="badge-overdue">OVERDUE</span>`
     : "";
 
-  const carryNote = r.carry_forward_from_cycle_id
-    ? `<span class="carry-forward-note">⚠ Also overdue from FY ${r.carry_forward_fy_label || r.carry_forward_from_cycle_id}</span>`
-    : "";
+  let carryNote = "";
+  if (!isPaid && r.previous_due > 0) {
+    carryNote = `<div class="carry-forward-note">⚠ मागील थकबाकी (Arrears): ${formatCurrency(r.previous_due)} ${r.arrears_summary ? `(${r.arrears_summary})` : ''}</div>`;
+  } else if (r.carry_forward_from_cycle_id) {
+    carryNote = `<span class="carry-forward-note">⚠ Carry-forward from FY ${r.carry_forward_fy_label || r.carry_forward_from_cycle_id}</span>`;
+  }
 
   const paidDateLine = isPaid && r.paid_date
     ? `<span>✓ Paid: ${formatDate(r.paid_date)}</span>` : "";
@@ -111,9 +114,15 @@ function renderPaymentRow(r, isPaid) {
   const penaltyLine = (!isPaid && r.penalty_amount > 0)
     ? `<span class="text-danger">+ Penalty: ${formatCurrency(r.penalty_amount)}</span>` : "";
 
-  const actionBtn = isPaid
-    ? `<button class="btn btn-secondary btn-sm" onclick="handleMarkUnpaid(${r.resident_id},${r.cycle_id})">Revert</button>`
-    : `<button class="btn btn-success btn-sm" onclick="handleMarkPaid(${r.resident_id},${r.cycle_id})">✓ Paid</button>`;
+  // Yearly Records is view-only — payment actions are handled in Tax Records
+  const actionBtn = "";
+
+  const amountDisplay = (!isPaid && r.previous_due > 0)
+    ? `<div style="text-align:right;">
+         <div class="py-row-amount" style="color:#991B1B; font-weight:700;">${formatCurrency(r.total_due)}</div>
+         <div style="font-size:10px; color:#6B7280;">चालू: ${formatCurrency(r.base_amount)} + थकबाकी: ${formatCurrency(r.previous_due)}</div>
+       </div>`
+    : `<div class="py-row-amount">${formatCurrency(r.total_due || r.base_amount)}</div>`;
 
   return `
     <div class="py-row">
@@ -129,38 +138,14 @@ function renderPaymentRow(r, isPaid) {
         ${carryNote}
       </div>
       <div class="py-row-actions">
-        <div class="py-row-amount">${formatCurrency(r.base_amount)}</div>
+        ${amountDisplay}
         ${actionBtn}
       </div>
     </div>
   `;
 }
 
-// ── Action handlers ───────────────────────────────────────────────────────────
-
-function handleMarkPaid(residentId, cycleId) {
-  if (!confirm("Mark this resident as Paid for this year?")) return;
-  eel.mark_payment_paid_for_year(residentId, cycleId, "", 0)((res) => {
-    if (res && res.success) {
-      showToast("Marked as paid.");
-      loadYearRecords(selectedCycleId);
-    } else {
-      showToast("Error: " + ((res && res.error) || "Failed"), "error");
-    }
-  });
-}
-
-function handleMarkUnpaid(residentId, cycleId) {
-  if (!confirm("Revert to unpaid for this year?")) return;
-  eel.mark_payment_unpaid_for_year(residentId, cycleId)((res) => {
-    if (res && res.success) {
-      showToast("Reverted to unpaid.");
-      loadYearRecords(selectedCycleId);
-    } else {
-      showToast("Error: " + ((res && res.error) || "Failed"), "error");
-    }
-  });
-}
+// ── Helpers ─ (action buttons removed — use Tax Records to mark paid/unpaid) ──
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 

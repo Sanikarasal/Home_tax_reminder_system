@@ -108,27 +108,27 @@ def execute_write_many(statements: list[tuple]) -> None:
 _DEFAULT_TEMPLATES = [
     # upcoming
     ("upcoming", "mr",
-     "प्रिय {name},\nआपल्या मालमत्ता कराची देय तारीख {due_date} येत आहे.\nकृपया मूळ कर ₹{amount} वेळेत भरावा.\n— {gram_panchayat}"),
+     "प्रिय {name},\nआपल्या मालमत्ता कराची देय तारीख {due_date} येत आहे.\nचालू कर: ₹{amount}{arrears_text}\nएकूण देय रक्कम: ₹{total}\nकृपया वेळेत भरावा.\n— {gram_panchayat}"),
     ("upcoming", "en",
-     "Dear {name},\nYour property tax of ₹{amount} is due on {due_date}.\nPlease pay on time to avoid penalties.\n— {gram_panchayat}"),
+     "Dear {name},\nYour property tax of ₹{amount}{arrears_text_en} (Total: ₹{total}) is due on {due_date}.\nPlease pay on time to avoid penalties.\n— {gram_panchayat}"),
 
     # rebate
     ("rebate", "mr",
-     "प्रिय {name},\n{rebate_deadline} पूर्वी कर भरल्यास {rebate_percent}% सूट मिळेल.\nमूळ कर: ₹{amount} | सूट नंतरची रक्कम: ₹{total}\nलवकर भरा!\n— {gram_panchayat}"),
+     "प्रिय {name},\n{rebate_deadline} पूर्वी कर भरल्यास {rebate_percent}% सूट मिळेल.\nचालू कर: ₹{amount}{arrears_text}\nसूट नंतरची एकूण देय रक्कम: ₹{after_rebate}\nलवकर भरा!\n— {gram_panchayat}"),
     ("rebate", "en",
-     "Dear {name},\nPay your property tax before {rebate_deadline} and get {rebate_percent}% rebate!\nBase Tax: ₹{amount} | After Rebate: ₹{total}\nDon't miss this offer.\n— {gram_panchayat}"),
+     "Dear {name},\nPay before {rebate_deadline} and get {rebate_percent}% rebate on base tax!\nBase: ₹{amount}{arrears_text_en} | Total After Rebate: ₹{after_rebate}\n— {gram_panchayat}"),
 
     # overdue
     ("overdue", "mr",
-     "प्रिय {name},\nआपल्या मालमत्ता कराची देय तारीख ({due_date}) उलटून गेली आहे.\nकृपया देय रक्कम ₹{total} त्वरित भरावी.\n— {gram_panchayat}"),
+     "प्रिय {name},\nआपल्या मालमत्ता कराची देय तारीख ({due_date}) उलटून गेली आहे.\nचालू कर: ₹{amount}{arrears_text}\nएकूण देय रक्कम: ₹{total}\nकृपया त्वरित भरावी.\n— {gram_panchayat}"),
     ("overdue", "en",
-     "Dear {name},\nYour property tax was due on {due_date} and is now overdue.\nPlease pay ₹{total} immediately.\n— {gram_panchayat}"),
+     "Dear {name},\nYour property tax was due on {due_date} and is now overdue.\nBase Tax: ₹{amount}{arrears_text_en} | Total Due: ₹{total}\nPlease pay immediately.\n— {gram_panchayat}"),
 
     # penalty
     ("penalty", "mr",
-     "प्रिय {name},\nमालमत्ता कराची देय तारीख ({due_date}) उलटल्यावर दंड लागू झाला आहे.\nमूळ कर: ₹{amount}\nदंड: ₹{penalty_amount}\nएकूण देय: ₹{total}\nत्वरित भरणा करा.\n— {gram_panchayat}"),
+     "प्रिय {name},\nमालमत्ता कराची देय तारीख ({due_date}) उलटल्यावर दंड लागू झाला आहे.\nचालू कर: ₹{amount}\nदंड: ₹{penalty_amount}{arrears_text}\nएकूण देय रक्कम: ₹{total}\nत्वरित भरणा करा.\n— {gram_panchayat}"),
     ("penalty", "en",
-     "Dear {name},\nYour property tax due date ({due_date}) has passed.\nBase Tax: ₹{amount} | Penalty: ₹{penalty_amount} | Total Due: ₹{total}\nPlease pay immediately to stop further penalties.\n— {gram_panchayat}"),
+     "Dear {name},\nYour property tax due date ({due_date}) has passed.\nBase Tax: ₹{amount} | Penalty: ₹{penalty_amount}{arrears_text_en} | Total Due: ₹{total}\nPlease pay immediately to stop further penalties.\n— {gram_panchayat}"),
 ]
 
 _DEFAULT_CYCLE = {

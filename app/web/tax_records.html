@@ -26,7 +26,11 @@
         <!-- Filter Row matching Figma Prototype -->
         <div class="filter-row">
           <input type="text" id="search-input" class="form-input search-input" placeholder="Search by name, property ID, ward...">
-          
+
+          <select id="year-filter-select" class="form-input" style="max-width:160px; padding:7px 10px; font-size:13px;">
+            <option value="">Current Year</option>
+          </select>
+
           <div class="tab-bar mb-0" id="status-pill-group">
             <button type="button" class="tab-btn active" data-status="all">All</button>
             <button type="button" class="tab-btn" data-status="unpaid">Unpaid</button>

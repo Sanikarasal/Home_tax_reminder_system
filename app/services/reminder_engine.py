@@ -182,17 +182,28 @@ def send_reminder(
     except (ValueError, TypeError):
         days_overdue = 0
 
-    penalty  = settings_service.calculate_penalty(resident["base_amount"], cycle, days_overdue)
-    rebate   = settings_service.calculate_rebate(resident["base_amount"], cycle)
-    total_due = round(resident["base_amount"] + penalty, 2)
-    after_rebate = round(resident["base_amount"] - rebate, 2)
+    arr = resident_service.get_resident_arrears(resident_id, before_cycle_id=cycle.get("id"))
+    arrears = arr["arrears_total"]
+    current_tax = resident["base_amount"]
+
+    penalty  = settings_service.calculate_penalty(current_tax, cycle, days_overdue)
+    rebate   = settings_service.calculate_rebate(current_tax, cycle)
+    total_due = round(current_tax + arrears + penalty, 2)
+    after_rebate = round((current_tax - rebate) + arrears, 2)
 
     gp_name = settings_service.get_app_setting("gram_panchayat_name", "Gram Panchayat")
+    arrears_text_mr = f" | मागील थकबाकी: ₹{_fmt_currency(arrears)}" if arrears > 0 else ""
+    arrears_text_en = f" | Previous Dues: ₹{_fmt_currency(arrears)}" if arrears > 0 else ""
 
     variables = {
         "name":            resident["name"],
         "due_date":        _fmt_date(due_str),
-        "amount":          _fmt_currency(resident["base_amount"]),
+        "amount":          _fmt_currency(current_tax),
+        "current_amount":  _fmt_currency(current_tax),
+        "previous_amount": _fmt_currency(arrears),
+        "arrears_amount":  _fmt_currency(arrears),
+        "arrears_text":    arrears_text_mr,
+        "arrears_text_en": arrears_text_en,
         "penalty_amount":  _fmt_currency(penalty),
         "rebate_deadline": _fmt_date(cycle.get("rebate_deadline", "")),
         "rebate_percent":  str(cycle.get("rebate_percent", 0)),
@@ -455,16 +466,28 @@ def preview_message(resident_id: int, template_type: str, language: str) -> str:
     except (ValueError, TypeError):
         days_overdue = 0
 
-    penalty    = settings_service.calculate_penalty(resident["base_amount"], cycle, days_overdue)
-    rebate     = settings_service.calculate_rebate(resident["base_amount"], cycle)
-    total_due  = round(resident["base_amount"] + penalty, 2)
-    after_reb  = round(resident["base_amount"] - rebate, 2)
+    arr = resident_service.get_resident_arrears(resident_id, before_cycle_id=cycle.get("id"))
+    arrears = arr["arrears_total"]
+    current_tax = resident["base_amount"]
+
+    penalty    = settings_service.calculate_penalty(current_tax, cycle, days_overdue)
+    rebate     = settings_service.calculate_rebate(current_tax, cycle)
+    total_due  = round(current_tax + arrears + penalty, 2)
+    after_reb  = round((current_tax - rebate) + arrears, 2)
     gp_name    = settings_service.get_app_setting("gram_panchayat_name", "Gram Panchayat")
+
+    arrears_text_mr = f" | मागील थकबाकी: ₹{_fmt_currency(arrears)}" if arrears > 0 else ""
+    arrears_text_en = f" | Previous Dues: ₹{_fmt_currency(arrears)}" if arrears > 0 else ""
 
     variables = {
         "name":            resident["name"],
         "due_date":        _fmt_date(due_str),
-        "amount":          _fmt_currency(resident["base_amount"]),
+        "amount":          _fmt_currency(current_tax),
+        "current_amount":  _fmt_currency(current_tax),
+        "previous_amount": _fmt_currency(arrears),
+        "arrears_amount":  _fmt_currency(arrears),
+        "arrears_text":    arrears_text_mr,
+        "arrears_text_en": arrears_text_en,
         "penalty_amount":  _fmt_currency(penalty),
         "rebate_deadline": _fmt_date(cycle.get("rebate_deadline", "")),
         "rebate_percent":  str(cycle.get("rebate_percent", 0)),

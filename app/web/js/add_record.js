@@ -166,15 +166,23 @@ function loadPaymentHistory(residentId) {
       const isOverdue = row.status === "overdue";
       const cardClass = isPaid ? "record-card paid" : isOverdue ? "record-card overdue" : "record-card";
 
-      const carryNote = row.carry_forward_from_cycle_id
-        ? `<div style="font-size:11px; color:#B45309; margin-top:4px;">⚠ Carry-forward from FY ${row.carry_forward_fy_label || row.carry_forward_from_cycle_id}</div>`
-        : "";
+      let carryNote = "";
+      if (!isPaid && row.previous_due > 0) {
+        carryNote = `<div style="font-size:11px; color:#B45309; margin-top:4px; font-weight:600;">⚠ मागील थकबाकी (Arrears): ${formatCurrency(row.previous_due)} ${row.arrears_summary ? `(${row.arrears_summary})` : ''}</div>`;
+      } else if (row.carry_forward_from_cycle_id) {
+        carryNote = `<div style="font-size:11px; color:#B45309; margin-top:4px;">⚠ Carry-forward from FY ${row.carry_forward_fy_label || row.carry_forward_from_cycle_id}</div>`;
+      }
 
       const paidLine = isPaid && row.paid_date
         ? `<span class="text-success" style="font-size:12px;">✓ Paid: ${formatDate(row.paid_date)}</span>` : "";
 
       const penaltyLine = row.penalty_amount > 0
         ? `<span style="font-size:12px; color:#DC2626;">Penalty: ${formatCurrency(row.penalty_amount)}</span>` : "";
+
+      const amountDisplay = (!isPaid && row.previous_due > 0)
+        ? `<div class="record-card-total" style="color:#991B1B;">${formatCurrency(row.total_due)}</div>
+           <div style="font-size:10px; color:#6B7280; text-align:right;">चालू: ${formatCurrency(row.base_amount)} + थकबाकी: ${formatCurrency(row.previous_due)}</div>`
+        : `<div class="record-card-total">${formatCurrency(row.total_due || row.base_amount)}</div>`;
 
       return `
         <div class="${cardClass}" style="margin-bottom:10px;">
@@ -191,7 +199,7 @@ function loadPaymentHistory(residentId) {
             ${carryNote}
           </div>
           <div class="record-card-amount">
-            <div class="record-card-total">${formatCurrency(row.base_amount)}</div>
+            ${amountDisplay}
           </div>
         </div>
       `;

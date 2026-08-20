@@ -16,6 +16,83 @@ log = logging.getLogger(__name__)
 # Residents (master data — name, property_id, ward, phone, address)
 # ═══════════════════════════════════════════════════════════════════════════════
 
+def get_resident_arrears(resident_id: int, before_cycle_id: int | None = None) -> dict:
+    """
+    Computes cumulative unpaid arrears from prior financial years for a resident.
+    Returns:
+      {
+        "arrears_base": float,
+        "arrears_penalty": float,
+        "arrears_total": float,
+        "unpaid_cycles": list[dict],
+        "arrears_summary": str
+      }
+    """
+    conn = get_connection()
+    if before_cycle_id is not None:
+        target_cycle = conn.execute(
+            "SELECT id, due_date, fy_label FROM tax_cycle_settings WHERE id = ?",
+            (before_cycle_id,)
+        ).fetchone()
+        if target_cycle:
+            sql = """
+                SELECT rp.*, tc.fy_label, tc.due_date
+                FROM resident_payments rp
+                JOIN tax_cycle_settings tc ON tc.id = rp.cycle_id
+                WHERE rp.resident_id = ?
+                  AND rp.cycle_id != ?
+                  AND (tc.due_date < ? OR (tc.due_date = ? AND tc.id < ?))
+                  AND rp.status IN ('unpaid', 'overdue')
+                ORDER BY tc.due_date ASC, tc.id ASC
+            """
+            rows = conn.execute(
+                sql,
+                (resident_id, before_cycle_id, target_cycle["due_date"], target_cycle["due_date"], before_cycle_id)
+            ).fetchall()
+        else:
+            rows = []
+    else:
+        sql = """
+            SELECT rp.*, tc.fy_label, tc.due_date
+            FROM resident_payments rp
+            JOIN tax_cycle_settings tc ON tc.id = rp.cycle_id
+            WHERE rp.resident_id = ?
+              AND rp.status IN ('unpaid', 'overdue')
+            ORDER BY tc.due_date ASC, tc.id ASC
+        """
+        rows = conn.execute(sql, (resident_id,)).fetchall()
+
+    unpaid_cycles = []
+    arrears_base = 0.0
+    arrears_penalty = 0.0
+    for r in rows:
+        b = float(r["base_amount"] or 0)
+        p = float(r["penalty_amount"] or 0)
+        tot = round(b + p, 2)
+        arrears_base += b
+        arrears_penalty += p
+        unpaid_cycles.append({
+            "cycle_id": r["cycle_id"],
+            "fy_label": r["fy_label"],
+            "base_amount": b,
+            "penalty_amount": p,
+            "total": tot,
+            "status": r["status"],
+        })
+
+    arrears_total = round(arrears_base + arrears_penalty, 2)
+    summary_parts = [f"FY {c['fy_label']}: ₹{c['total']:,.0f}" for c in unpaid_cycles]
+    arrears_summary = ", ".join(summary_parts)
+
+    return {
+        "arrears_base": round(arrears_base, 2),
+        "arrears_penalty": round(arrears_penalty, 2),
+        "arrears_total": arrears_total,
+        "unpaid_cycles": unpaid_cycles,
+        "arrears_summary": arrears_summary,
+    }
+
+
 def get_all_residents(
     search: str = "",
     status_filter: str = "all",
@@ -28,13 +105,12 @@ def get_all_residents(
     Returns residents list.
 
     When cycle_id is provided, each resident row is augmented with payment
-    fields from resident_payments for that cycle:
+    fields from resident_payments for that cycle, plus previous year arrears:
         payment_status, paid_date, base_amount (from payment), penalty_amount,
-        carry_forward_from_cycle_id, carry_forward_fy_label
+        carry_forward_from_cycle_id, carry_forward_fy_label,
+        previous_due, total_due, arrears_summary
 
-    When cycle_id is None, falls back to reading payment_status / paid_date
-    directly from the residents table (legacy behaviour, kept so existing
-    screens continue to work before full migration is complete).
+    When cycle_id is None, checks active cycle if available or uses master data.
     """
     conn = get_connection()
 
@@ -89,7 +165,38 @@ def get_all_residents(
         sql += f" ORDER BY {sort_col} {sort_dir}"
 
     rows = conn.execute(sql, params).fetchall()
-    return [dict(r) for r in rows]
+    results = []
+    
+    # Active cycle check for arrears calculation when cycle_id is not explicitly given
+    calc_cycle_id = cycle_id
+    if calc_cycle_id is None:
+        act = conn.execute("SELECT id FROM tax_cycle_settings WHERE is_active=1 LIMIT 1").fetchone()
+        if act:
+            calc_cycle_id = act["id"]
+
+    for r in rows:
+        d = dict(r)
+        rid = d["id"]
+        arr = get_resident_arrears(rid, before_cycle_id=calc_cycle_id)
+        d["previous_due"] = arr["arrears_total"]
+        d["previous_base"] = arr["arrears_base"]
+        d["previous_penalty"] = arr["arrears_penalty"]
+        d["arrears_summary"] = arr["arrears_summary"]
+        d["unpaid_prior_cycles"] = arr["unpaid_cycles"]
+        d["has_arrears"] = arr["arrears_total"] > 0
+
+        curr_base = float(d.get("payment_base_amount", d.get("base_amount", 0)) or 0)
+        curr_pen = float(d.get("penalty_amount", 0) or 0)
+        d["current_amount"] = curr_base
+        
+        if d.get("payment_status") == "paid":
+            d["total_due"] = round(curr_base + curr_pen, 2)
+        else:
+            d["total_due"] = round(curr_base + curr_pen + d["previous_due"], 2)
+
+        results.append(d)
+
+    return results
 
 
 def get_unpaid_residents() -> list[dict]:
@@ -241,7 +348,8 @@ def mark_unpaid(resident_id: int) -> dict | None:
 
 def get_stats(cycle: dict | None = None) -> dict:
     """
-    Returns aggregate stats. If cycle is provided, computes penalty totals.
+    Returns aggregate stats. If cycle is provided, computes penalty totals and
+    prior year arrears for unpaid residents.
     """
     from services.settings_service import calculate_penalty
     from datetime import date as date_cls
@@ -257,11 +365,14 @@ def get_stats(cycle: dict | None = None) -> dict:
     ).fetchone()[0]
 
     unpaid_rows = conn.execute(
-        "SELECT base_amount FROM residents WHERE payment_status='unpaid'"
+        "SELECT id, base_amount FROM residents WHERE payment_status='unpaid'"
     ).fetchall()
 
-    pending_base = sum(r[0] for r in unpaid_rows)
+    pending_base = sum(r[1] for r in unpaid_rows)
     total_penalty = 0.0
+    total_arrears = 0.0
+
+    cycle_id = cycle.get("id") if cycle else None
 
     if cycle:
         due_str  = cycle.get("due_date", "")
@@ -273,7 +384,10 @@ def get_stats(cycle: dict | None = None) -> dict:
             days_overdue = 0
 
         for r in unpaid_rows:
-            total_penalty += calculate_penalty(r[0], cycle, days_overdue)
+            total_penalty += calculate_penalty(r[1], cycle, days_overdue)
+            if cycle_id:
+                arr = get_resident_arrears(r[0], before_cycle_id=cycle_id)
+                total_arrears += arr["arrears_total"]
 
     return {
         "total":         total,
@@ -281,8 +395,9 @@ def get_stats(cycle: dict | None = None) -> dict:
         "unpaid":        unpaid_count,
         "paid_sum":      round(paid_sum, 2),
         "pending_base":  round(pending_base, 2),
+        "total_arrears": round(total_arrears, 2),
         "total_penalty": round(total_penalty, 2),
-        "total_due":     round(pending_base + total_penalty, 2),
+        "total_due":     round(pending_base + total_penalty + total_arrears, 2),
     }
 
 
@@ -364,13 +479,33 @@ def get_payment_by_id(payment_id: int) -> dict | None:
            WHERE rp.id = ?""",
         (payment_id,)
     ).fetchone()
-    return dict(row) if row else None
+    if not row:
+        return None
+    d = dict(row)
+    arr = get_resident_arrears(d["resident_id"], before_cycle_id=d["cycle_id"])
+    d["previous_due"] = arr["arrears_total"]
+    d["previous_base"] = arr["arrears_base"]
+    d["previous_penalty"] = arr["arrears_penalty"]
+    d["arrears_summary"] = arr["arrears_summary"]
+    d["unpaid_prior_cycles"] = arr["unpaid_cycles"]
+    curr_base = float(d["base_amount"] or 0)
+    curr_pen = float(d["penalty_amount"] or 0)
+    d["current_amount"] = curr_base
+    if d["status"] == "paid":
+        d["total_due"] = round(curr_base + curr_pen, 2)
+    else:
+        d["total_due"] = round(curr_base + curr_pen + d["previous_due"], 2)
+    return d
 
 
 def get_payments_by_cycle(cycle_id: int) -> dict:
     """
     Returns {'paid': [...], 'unpaid': [...]} for a given cycle.
-    Unpaid rows include is_overdue flag (status == 'overdue').
+    Unpaid rows include:
+      - is_overdue flag
+      - previous_due (sum of all unpaid previous years' base + penalties)
+      - total_due = current year base + penalty + previous_due
+      - arrears_summary & unpaid_prior_cycles list
     """
     conn = get_connection()
     rows = conn.execute(
@@ -392,9 +527,23 @@ def get_payments_by_cycle(cycle_id: int) -> dict:
     for row in rows:
         d = dict(row)
         d["is_overdue"] = d["status"] == "overdue"
+        arr = get_resident_arrears(d["resident_id"], before_cycle_id=cycle_id)
+        d["previous_due"] = arr["arrears_total"]
+        d["previous_base"] = arr["arrears_base"]
+        d["previous_penalty"] = arr["arrears_penalty"]
+        d["arrears_summary"] = arr["arrears_summary"]
+        d["unpaid_prior_cycles"] = arr["unpaid_cycles"]
+        d["has_arrears"] = arr["arrears_total"] > 0
+
+        curr_base = float(d["base_amount"] or 0)
+        curr_pen = float(d["penalty_amount"] or 0)
+        d["current_amount"] = curr_base
+
         if d["status"] == "paid":
+            d["total_due"] = round(curr_base + curr_pen, 2)
             paid.append(d)
         else:
+            d["total_due"] = round(curr_base + curr_pen + d["previous_due"], 2)
             unpaid.append(d)
 
     return {"paid": paid, "unpaid": unpaid}
@@ -403,7 +552,7 @@ def get_payments_by_cycle(cycle_id: int) -> dict:
 def get_resident_payment_history(resident_id: int) -> list[dict]:
     """
     Returns all resident_payments rows for a single resident, ordered by FY.
-    Each row includes fy_label and carry_forward_fy_label for display.
+    Each row includes fy_label, carry_forward_fy_label, previous_due, total_due.
     """
     conn = get_connection()
     rows = conn.execute(
@@ -415,10 +564,29 @@ def get_resident_payment_history(resident_id: int) -> list[dict]:
            JOIN tax_cycle_settings tc ON tc.id = rp.cycle_id
            LEFT JOIN tax_cycle_settings cf ON cf.id = rp.carry_forward_from_cycle_id
            WHERE rp.resident_id = ?
-           ORDER BY tc.id ASC""",
+           ORDER BY tc.due_date ASC, tc.id ASC""",
         (resident_id,)
     ).fetchall()
-    return [dict(r) for r in rows]
+    
+    result = []
+    for r in rows:
+        d = dict(r)
+        arr = get_resident_arrears(resident_id, before_cycle_id=d["cycle_id"])
+        d["previous_due"] = arr["arrears_total"]
+        d["previous_base"] = arr["arrears_base"]
+        d["previous_penalty"] = arr["arrears_penalty"]
+        d["arrears_summary"] = arr["arrears_summary"]
+        d["has_arrears"] = arr["arrears_total"] > 0
+        curr_base = float(d["base_amount"] or 0)
+        curr_pen = float(d["penalty_amount"] or 0)
+        d["current_amount"] = curr_base
+        if d["status"] == "paid":
+            d["total_due"] = round(curr_base + curr_pen, 2)
+        else:
+            d["total_due"] = round(curr_base + curr_pen + d["previous_due"], 2)
+        result.append(d)
+
+    return result
 
 
 def mark_payment_paid(
