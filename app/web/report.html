@@ -42,11 +42,8 @@
               </div>
 
               <div id="period-selector-container">
-                <select id="sel-year" class="form-select" style="width: 120px;">
-                  <option value="2024">2024</option>
-                  <option value="2025">2025</option>
-                  <option value="2026" selected>2026</option>
-                  <option value="2027">2027</option>
+                <select id="sel-year" class="form-select" style="width: 140px;">
+                  <option value="">— Select Year —</option>
                 </select>
                 <input type="month" id="input-month" class="form-input" style="width: 160px; display:none;" value="2026-03">
                 <input type="date" id="input-date" class="form-input" style="width: 160px; display:none;">
@@ -93,12 +90,14 @@
                 <th>Taxpayer Name</th>
                 <th>Ward</th>
                 <th>Payment Status</th>
-                <th>Date (Paid / Due Date)</th>
-                <th class="right">Tax Amount</th>
+                <th>Date</th>
+                <th class="right">Current Tax</th>
+                <th class="right">Prev Arrears</th>
+                <th class="right">Total / Net Due</th>
               </tr>
             </thead>
             <tbody id="report-tbody">
-              <tr><td colspan="6" class="text-muted" style="text-align:center; padding: 32px;">Loading statement...</td></tr>
+              <tr><td colspan="8" class="text-muted" style="text-align:center; padding: 32px;">Loading statement...</td></tr>
             </tbody>
           </table>
         </div>

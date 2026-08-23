@@ -16,9 +16,29 @@ document.addEventListener("DOMContentLoaded", () => {
 
   if (inputDate) inputDate.value = today;
   if (inputMonth) inputMonth.value = today.substring(0, 7);
-  if (selYear) selYear.value = today.substring(0, 4);
 
-  // Period Tabs Click Handling
+  // Populate year dropdown dynamically from tax cycles
+  eel.get_all_cycles()((cycles) => {
+    if (!selYear || !Array.isArray(cycles)) return;
+    const seen = new Set();
+    cycles.forEach(c => {
+      if (!c.due_date) return;
+      const yr = c.due_date.substring(0, 4); // e.g. "2025" from "2025-03-31"
+      if (seen.has(yr)) return;
+      seen.add(yr);
+      const opt = document.createElement("option");
+      opt.value = yr;
+      opt.textContent = `${yr}  (FY ${c.fy_label})`;
+      selYear.appendChild(opt);
+    });
+
+    // Auto-select current calendar year
+    const curYear = today.substring(0, 4);
+    const match = [...selYear.options].find(o => o.value === curYear);
+    if (match) match.selected = true;
+
+    loadReportData();
+  });
   const pTabs = document.querySelectorAll("#period-tabs .tab-btn");
   pTabs.forEach(btn => {
     btn.addEventListener("click", () => {
@@ -49,8 +69,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const btnExport = document.getElementById("btn-export-excel");
   if (btnExport) btnExport.addEventListener("click", handleExportExcel);
-
-  loadReportData();
+  // Note: loadReportData() is called inside get_all_cycles callback after populating the year dropdown
 });
 
 function handleExportExcel() {
@@ -131,18 +150,19 @@ function loadReportData() {
 
     const headingEl = document.getElementById("table-heading");
     if (headingEl) {
-      headingEl.textContent = `Taxpayers Statement — ${
-        currentPeriod === "yearly" ? "Year " + pVal :
-        currentPeriod === "monthly" ? "Month " + pVal :
-        currentPeriod === "daily" ? "Date " + pVal : "All Records"
-      }`;
+      let headingText = "Taxpayers Statement";
+      if (currentPeriod === "yearly")  headingText += ` — Year ${pVal}`;
+      if (currentPeriod === "monthly") headingText += ` — Month ${pVal}`;
+      if (currentPeriod === "daily")   headingText += ` — Date ${pVal}`;
+      if (currentPeriod === "all")     headingText += " — All Time";
+      headingEl.textContent = headingText;
     }
 
     const tbody = document.getElementById("report-tbody");
     if (!tbody) return;
 
     if (!recs.length) {
-      tbody.innerHTML = `<tr><td colspan="6" class="text-muted" style="text-align:center; padding: 48px;"><div style="font-size:32px;">📊</div><div style="margin-top:8px;">No records match the selected criteria.</div></td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="8" class="text-muted" style="text-align:center; padding: 48px;"><div style="font-size:32px;">📊</div><div style="margin-top:8px;">No records match the selected criteria.</div></td></tr>`;
       return;
     }
 
@@ -151,10 +171,12 @@ function loadReportData() {
       const dateVal = isPaid ? (r.paid_date || "") : (r.due_date || "");
       const dateFormatted = dateVal ? formatDate(dateVal) : "—";
       const dateLabel = isPaid ? "Paid Date" : "Due Date";
+      const prevArrears = r.previous_due || 0;
+      const fyLabel = r.fy_label ? `<div class="fs-10 text-muted" style="margin-top:1px;">${r.fy_label}</div>` : "";
 
       return `
         <tr>
-          <td class="fw-600">${r.property_id}</td>
+          <td class="fw-600">${r.property_id}${fyLabel}</td>
           <td class="fw-500">${r.name}</td>
           <td class="text-muted">${r.ward || '—'}</td>
           <td>${statusBadge(r.payment_status)}</td>
@@ -162,7 +184,9 @@ function loadReportData() {
             <div class="fw-600 fs-12 ${isPaid ? 'text-success' : 'text-primary'}">${dateFormatted}</div>
             <div class="fs-10 text-light">${dateLabel}</div>
           </td>
-          <td class="right fw-700 ${isPaid ? 'text-success' : 'text-danger'}">${formatCurrency(r.base_amount)}</td>
+          <td class="right fw-600">${formatCurrency(r.base_amount)}</td>
+          <td class="right ${prevArrears > 0 ? 'text-danger fw-600' : 'text-muted'}">${prevArrears > 0 ? formatCurrency(prevArrears) : '—'}</td>
+          <td class="right fw-700 ${isPaid ? 'text-success' : 'text-danger'}">${formatCurrency(r.net_due || r.base_amount)}</td>
         </tr>
       `;
     }).join("");

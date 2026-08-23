@@ -548,7 +548,7 @@ def generate_excel_report(
     )
 
     # 1. Main Title Banner (Row 1-2)
-    ws.merge_cells("A1:K1")
+    ws.merge_cells("A1:L1")
     cell_title = ws["A1"]
     cell_title.value = f"🏛 {gp_name} — Property Tax Statement"
     cell_title.font = f_title
@@ -556,7 +556,7 @@ def generate_excel_report(
     cell_title.alignment = Alignment(horizontal="center", vertical="center")
     ws.row_dimensions[1].height = 30
 
-    ws.merge_cells("A2:K2")
+    ws.merge_cells("A2:L2")
     cell_sub = ws["A2"]
     from datetime import datetime
     now_str = datetime.now().strftime("%d-%b-%Y %I:%M %p")
@@ -584,33 +584,33 @@ def generate_excel_report(
     ws["B5"].fill = fill_kpi_paid
     ws["B5"].alignment = Alignment(horizontal="center", vertical="center")
 
-    # Unpaid Outstanding Box (Cols E-F)
-    ws.merge_cells("E4:F4")
-    ws["E4"].value = "⚠ OUTSTANDING DUES (UNPAID)"
+    # Unpaid Outstanding Box (Cols E-G)
+    ws.merge_cells("E4:G4")
+    ws["E4"].value = "⚠ OUTSTANDING DUES (UNPAID + ARREARS)"
     ws["E4"].font = f_kpi_lbl
     ws["E4"].fill = fill_kpi_unpaid
     ws["E4"].alignment = Alignment(horizontal="center", vertical="center")
 
-    ws.merge_cells("E5:F5")
-    ws["E5"].value = report_dict.get("unpaid_sum", 0.0)
+    ws.merge_cells("E5:G5")
+    ws["E5"].value = report_dict.get("total_outstanding", report_dict.get("unpaid_sum", 0.0))
     ws["E5"].font = Font(name="Arial", size=12, bold=True, color=c_red_text)
     ws["E5"].number_format = "₹#,##0.00"
     ws["E5"].fill = fill_kpi_unpaid
     ws["E5"].alignment = Alignment(horizontal="center", vertical="center")
 
-    # Total Taxable Value Box (Cols H-I)
-    ws.merge_cells("H4:I4")
-    ws["H4"].value = "📊 TOTAL TAX VALUE"
-    ws["H4"].font = f_kpi_lbl
-    ws["H4"].fill = fill_kpi_tot
-    ws["H4"].alignment = Alignment(horizontal="center", vertical="center")
+    # Total Taxable Value Box (Cols I-K)
+    ws.merge_cells("I4:K4")
+    ws["I4"].value = "📊 TOTAL TAX VALUE"
+    ws["I4"].font = f_kpi_lbl
+    ws["I4"].fill = fill_kpi_tot
+    ws["I4"].alignment = Alignment(horizontal="center", vertical="center")
 
-    ws.merge_cells("H5:I5")
-    ws["H5"].value = float(report_dict.get("paid_sum", 0.0) + report_dict.get("unpaid_sum", 0.0))
-    ws["H5"].font = Font(name="Arial", size=12, bold=True, color="92400E")
-    ws["H5"].number_format = "₹#,##0.00"
-    ws["H5"].fill = fill_kpi_tot
-    ws["H5"].alignment = Alignment(horizontal="center", vertical="center")
+    ws.merge_cells("I5:K5")
+    ws["I5"].value = float(report_dict.get("paid_sum", 0.0) + report_dict.get("total_outstanding", report_dict.get("unpaid_sum", 0.0)))
+    ws["I5"].font = Font(name="Arial", size=12, bold=True, color="92400E")
+    ws["I5"].number_format = "₹#,##0.00"
+    ws["I5"].fill = fill_kpi_tot
+    ws["I5"].alignment = Alignment(horizontal="center", vertical="center")
 
     # 3. Data Table Headers (Row 7)
     table_headers = [
@@ -621,9 +621,10 @@ def generate_excel_report(
         "Address",
         "Payment Status",
         "Base Tax (₹)",
+        "Prev Arrears (₹)",
         "Penalty (₹)",
         "Rebate (₹)",
-        "Net Amount (₹)",
+        "Net Due (₹)",
         "Date (Paid / Due Date)",
     ]
 
@@ -653,6 +654,7 @@ def generate_excel_report(
             r.get("address", "") or "—",
             "PAID" if is_paid else "UNPAID",
             r.get("base_amount", 0.0),
+            r.get("previous_due", 0.0),
             r.get("penalty", 0.0),
             r.get("rebate", 0.0),
             r.get("net_due", r.get("base_amount", 0.0)),
@@ -671,11 +673,11 @@ def generate_excel_report(
             elif col_idx == 6:
                 cell.font = f_paid if is_paid else f_unpaid
                 cell.alignment = Alignment(horizontal="center", vertical="center")
-            elif col_idx in (7, 8, 9, 10):
-                cell.font = f_data_bold if col_idx == 10 else f_data
+            elif col_idx in (7, 8, 9, 10, 11):
+                cell.font = f_data_bold if col_idx == 11 else f_data
                 cell.alignment = Alignment(horizontal="right", vertical="center")
                 cell.number_format = "#,##0.00"
-            elif col_idx in (3, 4, 11):
+            elif col_idx in (3, 4, 12):
                 cell.font = f_data
                 cell.alignment = Alignment(horizontal="center", vertical="center")
             else:
@@ -709,7 +711,11 @@ def generate_excel_report(
         ws.cell(row=tot_row, column=10).number_format = "#,##0.00"
         ws.cell(row=tot_row, column=10).alignment = Alignment(horizontal="right", vertical="center")
 
-        for c in range(1, 12):
+        ws.cell(row=tot_row, column=11, value=f"=SUM(K{start_row}:K{tot_row-1})").font = f_data_bold
+        ws.cell(row=tot_row, column=11).number_format = "#,##0.00"
+        ws.cell(row=tot_row, column=11).alignment = Alignment(horizontal="right", vertical="center")
+
+        for c in range(1, 13):
             ws.cell(row=tot_row, column=c).border = border_total
 
     # Column Auto-Widths

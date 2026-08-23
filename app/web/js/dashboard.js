@@ -38,7 +38,7 @@ function loadDashboardData() {
   eel.get_resident_stats()((stats) => {
     document.getElementById("stat-total").textContent        = (stats && stats.total) || 0;
     document.getElementById("stat-paid").textContent         = (stats && stats.paid) || 0;
-    const pendingVal = stats ? (stats.pending_base !== undefined ? stats.pending_base : stats.total_due) : 0;
+    const pendingVal = stats ? (stats.total_due !== undefined ? stats.total_due : (stats.pending_base || 0)) : 0;
     document.getElementById("stat-pending-sum").textContent  = formatCurrency(pendingVal);
     document.getElementById("stat-collected").textContent    = formatCurrency(stats ? stats.paid_sum : 0);
   });
@@ -115,12 +115,22 @@ function renderResidentCard(r, cycle, isForcedOverdue = false) {
   const cardClass = r.payment_status === "paid" ? "record-card paid" : isOverdue ? "record-card overdue" : "record-card";
   const displayStatus = isOverdue ? "overdue" : r.payment_status;
 
+  const arrearsNote = (!r.paid_date && r.previous_due > 0)
+    ? `<span style="font-size:11px; color:#B45309; background:#FEF3C7; padding:2px 6px; border-radius:4px; font-weight:600;">⚠ Arrears: ${formatCurrency(r.previous_due)} ${r.arrears_summary ? `(${r.arrears_summary})` : ''}</span>`
+    : '';
+
+  const amountDisplay = (!r.paid_date && r.previous_due > 0)
+    ? `<div class="record-card-total" style="color:#991B1B;">${formatCurrency(r.total_due)}</div>
+       <div style="font-size:10px; color:#6B7280; text-align:right;">Current: ${formatCurrency(r.current_amount || r.base_amount)} + Arrears: ${formatCurrency(r.previous_due)}</div>`
+    : `<div class="record-card-total">${formatCurrency(r.total_due || r.base_amount)}</div>`;
+
   return `
     <div class="${cardClass}">
       <div class="record-card-info">
         <div class="flex-center gap-8" style="flex-wrap: wrap;">
           <span class="record-card-name">${r.name}</span>
           ${statusBadge(displayStatus)}
+          ${arrearsNote}
         </div>
         <div class="record-card-meta">
           <span>📋 ${r.property_id}</span>
@@ -130,7 +140,7 @@ function renderResidentCard(r, cycle, isForcedOverdue = false) {
         </div>
       </div>
       <div class="record-card-amount">
-        <div class="record-card-total">${formatCurrency(r.base_amount)}</div>
+        ${amountDisplay}
         <div class="record-card-actions">
           <button class="btn btn-success btn-sm" onclick="handleMarkPaid(${r.id})">✓ Mark Paid</button>
           <a href="add_record.html?id=${r.id}" class="btn btn-secondary btn-sm">✏ Edit</a>

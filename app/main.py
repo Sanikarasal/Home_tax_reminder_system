@@ -426,66 +426,165 @@ def get_report_data(period: str = "all", period_value: str = "",
     """
     Returns filtered resident data for the Tax Report screen.
     period: 'all' | 'yearly' | 'monthly' | 'daily'
-    period_value: '2026' | '2026-03' | '2026-03-31'
+    period_value: '2025' | '2026-03' | '2026-03-31'
+
+    For yearly/monthly/daily: queries resident_payments directly so that:
+      - Paid   records match by their paid_date
+      - Unpaid records match by their cycle's due_date year/month/date
+    This means filtering by 2025 shows FY 2024-25 records (due_date 2025-03-31).
     """
     try:
-        cycle = settings_service.get_active_cycle()
-        residents = resident_service.get_all_residents()
+        from datetime import date as date_cls
+        from database.db import get_connection
 
-        filtered = []
-        for r in residents:
-            # Period filter — use paid_date for paid records, due_date for unpaid
-            if period != "all":
-                target = r.get("paid_date") or (cycle["due_date"] if cycle else "")
-                if not target:
+        conn = get_connection()
+
+        if period == "all":
+            # Use active-cycle view for "All Time"
+            cycle = settings_service.get_active_cycle()
+            all_cycles = settings_service.get_all_cycles()
+            residents = resident_service.get_all_residents(cycle_id=cycle["id"] if cycle else None)
+
+            filtered_rows = []
+            for r in residents:
+                if status_filter == "paid"   and r["payment_status"] != "paid":   continue
+                if status_filter == "unpaid" and r["payment_status"] != "unpaid": continue
+
+                days_overdue = 0
+                if cycle:
+                    try:
+                        due_dt = date_cls.fromisoformat(cycle["due_date"])
+                        days_overdue = max(0, (date_cls.today() - due_dt).days)
+                    except Exception: pass
+
+                penalty  = settings_service.calculate_penalty(r["base_amount"], cycle, days_overdue) if cycle else 0
+                rebate   = settings_service.calculate_rebate(r["base_amount"], cycle) if cycle else 0
+                prev_due = float(r.get("previous_due", 0.0) or 0)
+                net      = (r["base_amount"] - rebate) if r["payment_status"] == "paid" else (r["base_amount"] + prev_due + penalty)
+
+                filtered_rows.append({
+                    **r,
+                    "due_date":     cycle.get("due_date") if cycle else None,
+                    "penalty":      round(penalty, 2),
+                    "rebate":       round(rebate, 2),
+                    "previous_due": round(prev_due, 2),
+                    "net_due":      round(net, 2),
+                })
+
+        else:
+            # ── Cycle-based query: scan resident_payments across ALL cycles ──
+            all_cycles = settings_service.get_all_cycles()
+
+            # Pull every payment row with resident + cycle info
+            rows = conn.execute("""
+                SELECT rp.id AS payment_id,
+                       rp.resident_id,
+                       rp.cycle_id,
+                       rp.base_amount,
+                       rp.penalty_amount,
+                       rp.status,
+                       rp.paid_date,
+                       rp.carry_forward_from_cycle_id,
+                       r.name, r.property_id, r.phone, r.ward, r.address,
+                       tc.due_date AS cycle_due_date,
+                       tc.fy_label
+                FROM resident_payments rp
+                JOIN residents r  ON r.id  = rp.resident_id
+                JOIN tax_cycle_settings tc ON tc.id = rp.cycle_id
+                ORDER BY r.name, tc.due_date
+            """).fetchall()
+
+            filtered_rows = []
+            seen = set()   # deduplicate resident per cycle
+
+            for row in rows:
+                d = dict(row)
+                is_paid = d["status"] == "paid"
+
+                # Choose the date to match against the period filter
+                if is_paid:
+                    match_date = d["paid_date"] or ""
+                else:
+                    match_date = d["cycle_due_date"] or ""
+
+                if not match_date:
                     continue
-                if period == "yearly"  and not target.startswith(period_value):
+
+                # Apply period filter
+                if period == "yearly"  and not match_date.startswith(period_value):
                     continue
-                if period == "monthly" and not target.startswith(period_value):
+                if period == "monthly" and not match_date.startswith(period_value):
                     continue
-                if period == "daily"   and target != period_value:
+                if period == "daily"   and match_date != period_value:
                     continue
 
-            if status_filter == "paid"   and r["payment_status"] != "paid":
-                continue
-            if status_filter == "unpaid" and r["payment_status"] != "unpaid":
-                continue
+                # Apply status filter
+                payment_status = "paid" if is_paid else "unpaid"
+                if status_filter == "paid"   and payment_status != "paid":   continue
+                if status_filter == "unpaid" and payment_status != "unpaid": continue
 
-            from datetime import date as date_cls
-            import math
-            days_overdue = 0
-            if cycle:
-                try:
-                    due_dt = date_cls.fromisoformat(cycle["due_date"])
-                    days_overdue = max(0, (date_cls.today() - due_dt).days)
-                except Exception:
-                    pass
+                # Get the cycle object for penalty/rebate calculation
+                cycle_obj = next((c for c in all_cycles if c["id"] == d["cycle_id"]), None)
+                days_overdue = 0
+                if cycle_obj:
+                    try:
+                        due_dt = date_cls.fromisoformat(cycle_obj["due_date"])
+                        days_overdue = max(0, (date_cls.today() - due_dt).days)
+                    except Exception: pass
 
-            penalty = settings_service.calculate_penalty(r["base_amount"], cycle, days_overdue) if cycle else 0
-            rebate  = settings_service.calculate_rebate(r["base_amount"], cycle) if cycle else 0
-            net     = r["base_amount"] - rebate if r["payment_status"] == "paid" else r["base_amount"] + penalty
+                penalty  = settings_service.calculate_penalty(d["base_amount"], cycle_obj, days_overdue) if cycle_obj else 0
+                rebate   = settings_service.calculate_rebate(d["base_amount"], cycle_obj) if cycle_obj else 0
 
-            filtered.append({
-                **r,
-                "due_date": cycle.get("due_date") if cycle else None,
-                "penalty":  round(penalty, 2),
-                "rebate":   round(rebate,  2),
-                "net_due":  round(net,     2),
-            })
+                # Compute arrears from prior unpaid cycles
+                arr      = resident_service.get_resident_arrears(d["resident_id"], before_cycle_id=d["cycle_id"])
+                prev_due = float(arr["arrears_total"] or 0)
+                net      = (d["base_amount"] - rebate) if is_paid else (d["base_amount"] + prev_due + penalty)
 
-        paid_recs   = [x for x in filtered if x["payment_status"] == "paid"]
-        unpaid_recs = [x for x in filtered if x["payment_status"] == "unpaid"]
+                key = (d["resident_id"], d["cycle_id"])
+                if key in seen:
+                    continue
+                seen.add(key)
+
+                filtered_rows.append({
+                    "id":             d["resident_id"],
+                    "name":           d["name"],
+                    "property_id":    d["property_id"],
+                    "phone":          d["phone"],
+                    "ward":           d["ward"],
+                    "address":        d["address"],
+                    "fy_label":       d["fy_label"],
+                    "payment_status": payment_status,
+                    "paid_date":      d["paid_date"],
+                    "due_date":       d["cycle_due_date"],
+                    "base_amount":    round(float(d["base_amount"] or 0), 2),
+                    "penalty":        round(penalty, 2),
+                    "rebate":         round(rebate, 2),
+                    "previous_due":   round(prev_due, 2),
+                    "net_due":        round(net, 2),
+                    "arrears_summary": arr["arrears_summary"],
+                })
+
+        paid_recs   = [x for x in filtered_rows if x["payment_status"] == "paid"]
+        unpaid_recs = [x for x in filtered_rows if x["payment_status"] == "unpaid"]
+
+        paid_sum          = round(sum(x["base_amount"] for x in paid_recs), 2)
+        unpaid_base       = round(sum(x["base_amount"] for x in unpaid_recs), 2)
+        arrears_sum       = round(sum(x["previous_due"] for x in unpaid_recs), 2)
+        penalty_sum       = round(sum(x["penalty"] for x in unpaid_recs), 2)
+        total_outstanding = round(sum(x["net_due"]  for x in unpaid_recs), 2)
 
         return {
-            "success":     True,
-            "records":     filtered,
-            "paid_sum":    round(sum(x["base_amount"] for x in paid_recs), 2),
-            "rebate_sum":  round(sum(x["rebate"]      for x in paid_recs), 2),
-            "unpaid_sum":  round(sum(x["base_amount"] for x in unpaid_recs), 2),
-            "penalty_sum": round(sum(x["penalty"]     for x in unpaid_recs), 2),
-            "total_outstanding": round(sum(x["net_due"] for x in unpaid_recs), 2),
-            "paid_count":  len(paid_recs),
-            "unpaid_count": len(unpaid_recs),
+            "success":           True,
+            "records":           filtered_rows,
+            "paid_sum":          paid_sum,
+            "rebate_sum":        round(sum(x["rebate"] for x in paid_recs), 2),
+            "unpaid_base_sum":   unpaid_base,
+            "arrears_sum":       arrears_sum,
+            "unpaid_sum":        round(unpaid_base + arrears_sum, 2),
+            "penalty_sum":       penalty_sum,
+            "total_outstanding": total_outstanding,
+            "paid_count":        len(paid_recs),
+            "unpaid_count":      len(unpaid_recs),
         }
     except Exception as e:
         log.exception("get_report_data failed")
